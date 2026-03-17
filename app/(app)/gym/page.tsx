@@ -1,9 +1,14 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
 import { Flame, ShieldCheck } from "lucide-react";
 
+import type { GymWorkoutPlan } from "@/lib/agents/gym-agent";
+import { fallbackGymPlan } from "@/lib/agents/gym-agent";
 import { MetricCard } from "@/components/cards/metric-card";
 import { SectionCard } from "@/components/cards/section-card";
+import { AgentWorkoutCard } from "@/components/gym/agent-workout-card";
+import { GymAgentPanel } from "@/components/gym/gym-agent-panel";
 import { WorkoutCard } from "@/components/gym/workout-card";
 import { PageHeading } from "@/components/layout/page-heading";
 import { Badge } from "@/components/ui/badge";
@@ -12,17 +17,149 @@ import {
   gymMetrics,
   personalRecords,
   recoveryCard,
-  todayWorkout,
   workoutOverview,
   workoutSplits,
 } from "@/data/mock-data";
 
+const DEFAULT_SYSTEM_PROMPT =
+  "I train to build lean muscle, maintain athletic conditioning, and stay injury-free. Use progressive overload, prioritize form, keep sessions 50-70 minutes, and account for my recovery state.";
+
+const DEFAULT_SESSION_PROMPT = "";
+
+type GymAgentMeta = {
+  mode: "live" | "fallback";
+  model: string;
+  warnings: string[];
+};
+
 export default function GymPage() {
+  const [systemPrompt, setSystemPrompt] = useState(DEFAULT_SYSTEM_PROMPT);
+  const [sessionPrompt, setSessionPrompt] = useState(DEFAULT_SESSION_PROMPT);
+  const [generating, setGenerating] = useState(false);
+  const [agentPlan, setAgentPlan] = useState<GymWorkoutPlan>(() => fallbackGymPlan(DEFAULT_SYSTEM_PROMPT));
+  const [agentMeta, setAgentMeta] = useState<GymAgentMeta | null>(null);
+
+  useEffect(() => {
+    const savedSystemPrompt = window.localStorage.getItem("lifeops.gym.systemPrompt");
+    const savedSessionPrompt = window.localStorage.getItem("lifeops.gym.sessionPrompt");
+    const savedPlan = window.localStorage.getItem("lifeops.gym.plan");
+    const savedMeta = window.localStorage.getItem("lifeops.gym.meta");
+
+    if (savedSystemPrompt) {
+      setSystemPrompt(savedSystemPrompt);
+    }
+
+    if (savedSessionPrompt) {
+      setSessionPrompt(savedSessionPrompt);
+    }
+
+    if (savedPlan) {
+      try {
+        const parsed = JSON.parse(savedPlan) as GymWorkoutPlan;
+        if (parsed?.title) {
+          setAgentPlan(parsed);
+        }
+      } catch {
+        // ignore malformed cache
+      }
+    }
+
+    if (savedMeta) {
+      try {
+        const parsed = JSON.parse(savedMeta) as GymAgentMeta;
+        if (parsed?.mode) {
+          setAgentMeta(parsed);
+        }
+      } catch {
+        // ignore malformed cache
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem("lifeops.gym.systemPrompt", systemPrompt);
+  }, [systemPrompt]);
+
+  useEffect(() => {
+    window.localStorage.setItem("lifeops.gym.sessionPrompt", sessionPrompt);
+  }, [sessionPrompt]);
+
+  useEffect(() => {
+    window.localStorage.setItem("lifeops.gym.plan", JSON.stringify(agentPlan));
+  }, [agentPlan]);
+
+  useEffect(() => {
+    if (!agentMeta) {
+      return;
+    }
+    window.localStorage.setItem("lifeops.gym.meta", JSON.stringify(agentMeta));
+  }, [agentMeta]);
+
+  const todayWorkout = useMemo(() => agentPlan, [agentPlan]);
+
+  async function handleGenerateWorkout() {
+    if (!systemPrompt.trim()) {
+      return;
+    }
+
+    try {
+      setGenerating(true);
+
+      const response = await fetch("/api/agents/gym/plan", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          systemPrompt,
+          sessionPrompt,
+          context: {
+            readiness: `${recoveryCard.sleep} sleep, HRV ${recoveryCard.hrv}, stress ${recoveryCard.stress}`,
+            streak: gymMetrics[0]?.value,
+          },
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Gym agent endpoint failed.");
+      }
+
+      const payload = (await response.json()) as {
+        plan: GymWorkoutPlan;
+        meta: GymAgentMeta;
+      };
+
+      setAgentPlan(payload.plan);
+      setAgentMeta(payload.meta);
+    } catch {
+      const fallback = fallbackGymPlan(sessionPrompt || systemPrompt);
+      setAgentPlan(fallback);
+      setAgentMeta({
+        mode: "fallback",
+        model: process.env.NEXT_PUBLIC_OPENAI_MODEL ?? "gpt-4.1-mini",
+        warnings: ["Live gym generation failed. Fallback workout created from your system profile."],
+      });
+    } finally {
+      setGenerating(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <PageHeading
         title="Gym"
         subtitle="Train with consistency, track readiness, and keep physical performance aligned with career execution."
+      />
+
+      <GymAgentPanel
+        systemPrompt={systemPrompt}
+        onSystemPromptChange={setSystemPrompt}
+        sessionPrompt={sessionPrompt}
+        onSessionPromptChange={setSessionPrompt}
+        onGenerate={handleGenerateWorkout}
+        generating={generating}
+        meta={agentMeta}
+        plan={todayWorkout}
       />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -46,20 +183,8 @@ export default function GymPage() {
           </div>
         </SectionCard>
 
-        <SectionCard title="Today's Workout" description="Back/Arms session plan">
-          <div className="space-y-3 rounded-xl border border-border/60 bg-muted/20 p-4">
-            <p className="text-lg font-semibold">{todayWorkout.title}</p>
-            <p className="text-xs text-muted-foreground">
-              {todayWorkout.duration} . {todayWorkout.intensity} intensity
-            </p>
-            <div className="space-y-2">
-              {todayWorkout.exercises.map((exercise) => (
-                <div key={exercise} className="rounded-lg border border-border/60 bg-background/40 px-3 py-2 text-sm">
-                  {exercise}
-                </div>
-              ))}
-            </div>
-          </div>
+        <SectionCard title="Workout To Perform" description="Generated from your system prompt and today's context">
+          <AgentWorkoutCard plan={todayWorkout} />
         </SectionCard>
       </div>
 
@@ -101,7 +226,10 @@ export default function GymPage() {
           </div>
           <div className="mt-4 space-y-2">
             {personalRecords.map((record) => (
-              <div key={record.lift} className="flex items-center justify-between rounded-lg border border-border/60 bg-background/35 px-3 py-2 text-sm">
+              <div
+                key={record.lift}
+                className="flex items-center justify-between rounded-lg border border-border/60 bg-background/35 px-3 py-2 text-sm"
+              >
                 <span>{record.lift}</span>
                 <span className="font-medium">{record.value}</span>
               </div>

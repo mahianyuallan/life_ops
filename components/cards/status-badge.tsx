@@ -7,6 +7,7 @@ const statusMap: Record<string, { label: string; variant: "muted" | "success" | 
   Rejected: { label: "Rejected", variant: "danger" },
   Offer: { label: "Offer", variant: "success" },
   Ghosted: { label: "Ghosted", variant: "warning" },
+  Pending: { label: "Pending", variant: "warning" },
   High: { label: "High", variant: "danger" },
   Medium: { label: "Medium", variant: "warning" },
   Low: { label: "Low", variant: "muted" },

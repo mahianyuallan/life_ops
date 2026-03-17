@@ -1,4 +1,4 @@
-export type JobStatus = "Applied" | "OA" | "Interview" | "Rejected" | "Offer" | "Ghosted";
+export type JobStatus = "Applied" | "OA" | "Interview" | "Rejected" | "Offer" | "Ghosted" | "Pending";
 
 export const currentUser = {
   name: "Allan",
